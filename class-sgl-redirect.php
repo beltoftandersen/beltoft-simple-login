@@ -388,7 +388,7 @@ final class SGL_Redirect {
 
 		// Only Google's own hosts, over HTTPS, whatever the document says.
 		$host = (string) wp_parse_url( $url, PHP_URL_HOST );
-		$ok   = 'https' === wp_parse_url( $url, PHP_URL_SCHEME ) && ( 'google.com' === substr( $host, -10 ) || 'googleapis.com' === substr( $host, -14 ) );
+		$ok   = 'https' === wp_parse_url( $url, PHP_URL_SCHEME ) && ( 'accounts.google.com' === $host || '.googleapis.com' === substr( $host, -15 ) );
 
 		return $ok ? $url : $fallback[ $name ];
 	}
