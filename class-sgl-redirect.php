@@ -23,6 +23,11 @@ final class SGL_Redirect {
 	const DISCOVERY_URL = 'https://accounts.google.com/.well-known/openid-configuration';
 
 	public static function init() {
+		// The endpoints exist only in redirect mode: the default mode changes nothing.
+		if ( ! self::is_active() ) {
+			return;
+		}
+
 		add_action( 'woocommerce_api_sgl_google_start', array( __CLASS__, 'handle_start' ) );
 		add_action( 'woocommerce_api_sgl_google', array( __CLASS__, 'handle_return' ) );
 	}
