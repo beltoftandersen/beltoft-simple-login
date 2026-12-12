@@ -176,11 +176,9 @@ final class SGL_Redirect {
 	 * @return WP_User|WP_Error
 	 */
 	private static function check_return( $data ) {
-		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- The state parameter is the nonce here.
-		$state = isset( $_GET['state'] ) && is_string( $_GET['state'] ) ? sanitize_text_field( wp_unslash( $_GET['state'] ) ) : '';
-		$code  = isset( $_GET['code'] ) && is_string( $_GET['code'] ) ? sanitize_text_field( wp_unslash( $_GET['code'] ) ) : '';
-		$error = isset( $_GET['error'] ) && is_string( $_GET['error'] ) ? sanitize_key( wp_unslash( $_GET['error'] ) ) : '';
-		// phpcs:enable
+		$state = self::param( 'state' );
+		$code  = self::param( 'code' );
+		$error = sanitize_key( self::param( 'error' ) );
 
 		if ( ! is_array( $data ) || '' === $state || ! hash_equals( (string) ( $data['s'] ?? '' ), $state ) ) {
 			return new WP_Error( 'sgl_state' );
@@ -391,6 +389,26 @@ final class SGL_Redirect {
 		$ok   = 'https' === wp_parse_url( $url, PHP_URL_SCHEME ) && ( 'accounts.google.com' === $host || '.googleapis.com' === substr( $host, -15 ) );
 
 		return $ok ? $url : $fallback[ $name ];
+	}
+
+	/**
+	 * A parameter of Google's return. WordPress core removes "error" from $_GET before the endpoint runs (found on
+	 * staging: a cancelled sign-in looked like a failed one), so the raw query string is read when $_GET lacks it.
+	 *
+	 * @param string $name Parameter name.
+	 * @return string
+	 */
+	private static function param( $name ) {
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The state parameter is the nonce here.
+		if ( isset( $_GET[ $name ] ) && is_string( $_GET[ $name ] ) ) {
+			return sanitize_text_field( wp_unslash( $_GET[ $name ] ) );
+		}
+
+		$query = array();
+		wp_parse_str( isset( $_SERVER['QUERY_STRING'] ) ? (string) wp_unslash( $_SERVER['QUERY_STRING'] ) : '', $query );
+		// phpcs:enable
+
+		return isset( $query[ $name ] ) && is_string( $query[ $name ] ) ? sanitize_text_field( $query[ $name ] ) : '';
 	}
 
 	// --- The state cookie ----------------------------------------------------------------------------------------

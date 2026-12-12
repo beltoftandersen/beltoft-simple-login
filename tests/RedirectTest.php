@@ -328,6 +328,16 @@ class RedirectTest extends WP_UnitTestCase {
 		$this->assertArrayHasKey( 'sgl_cancelled', Simple_Google_Login::messages() );
 	}
 
+	public function test_error_is_read_from_the_query_string_when_core_removed_it_from_get() {
+		$q = $this->start();
+		$_COOKIE[ SGL_Redirect::COOKIE ] = $this->cookie;
+		$_GET = array( 'state' => $q['state'] );
+		$_SERVER['QUERY_STRING'] = 'state=' . $q['state'] . '&error=access_denied';
+		SGL_Redirect::handle_return();
+		unset( $_SERVER['QUERY_STRING'] );
+		$this->assertSame( 'sgl_cancelled', $this->error_of( $this->location ) );
+	}
+
 	public function test_outside_addresses_are_never_followed() {
 		$this->customer();
 		$loc = $this->round_trip( array(), array(), array( 'redirect_to' => 'https://evil.example/steal', 'back' => 'https://evil.example/' ) );
