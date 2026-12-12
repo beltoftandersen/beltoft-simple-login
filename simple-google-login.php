@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Simple Google Login for WooCommerce
  * Description: "Continue with Google" login and registration for WooCommerce. Bricks Builder ready.
- * Version: 1.3.10
+ * Version: 1.4.0
  * Requires at least: 6.5
  * Requires PHP: 8.0
  * Requires Plugins: woocommerce
@@ -16,9 +16,12 @@
 
 defined( 'ABSPATH' ) || exit;
 
+require_once __DIR__ . '/class-sgl-redirect.php';
+require_once __DIR__ . '/class-sgl-admin.php';
+
 final class Simple_Google_Login {
 
-	const VERSION = '1.3.10';
+	const VERSION = '1.4.0';
 	const FIELD   = 'sgl_credential';
 	const META    = '_sgl_google_sub';
 
@@ -29,13 +32,18 @@ final class Simple_Google_Login {
 	 *
 	 * @var array<string, mixed>
 	 */
-	private static $claims = array();
+	public static $claims = array();
 
 	public static function init() {
 		add_action( 'wp_enqueue_scripts', array( __CLASS__, 'register_assets' ) );
 		add_action( 'woocommerce_login_form_end', array( __CLASS__, 'auto_button' ) );
 		add_shortcode( 'sgl_google_button', array( __CLASS__, 'shortcode' ) );
-		add_action( 'wp_loaded', array( __CLASS__, 'form_login' ), 10 );
+		// The form post belongs to the Google button script; the redirect mode does not use it.
+		if ( ! SGL_Redirect::is_active() ) {
+			add_action( 'wp_loaded', array( __CLASS__, 'form_login' ), 10 );
+		}
+		SGL_Redirect::init();
+		SGL_Admin::init();
 		// Bricks registers its base classes on init. Be present before it loads
 		// element controls and snapshots its available editing permissions.
 		add_action( 'init', array( __CLASS__, 'register_bricks_element' ), 11 );
@@ -102,7 +110,7 @@ final class Simple_Google_Login {
 		);
 	}
 
-	private static function client_id() {
+	public static function client_id() {
 		return defined( 'SGL_CLIENT_ID' ) ? trim( (string) SGL_CLIENT_ID ) : '';
 	}
 
@@ -123,7 +131,7 @@ final class Simple_Google_Login {
 	 * @return string
 	 */
 	public static function render_button( $args = array() ) {
-		if ( is_user_logged_in() || self::in_builder() || '' === self::client_id() ) {
+		if ( is_user_logged_in() || self::in_builder() || '' === self::client_id() || ( SGL_Redirect::is_active() && '' === SGL_Redirect::client_secret() ) ) {
 			return '';
 		}
 
@@ -155,12 +163,16 @@ final class Simple_Google_Login {
 			$redirect = self::requested_redirect();
 		}
 
-		self::load_assets();
-
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only picks one of our fixed messages.
 		$code    = isset( $_GET['sgl_error'] ) ? sanitize_key( wp_unslash( $_GET['sgl_error'] ) ) : '';
 		$message = self::messages()[ $code ] ?? '';
 		$error   = '' !== $message ? '<div class="sgl-error woocommerce-error" role="alert" style="margin-top:8px">' . esc_html( $message ) . '</div>' : '';
+
+		if ( SGL_Redirect::is_active() ) {
+			return self::link_button( $text, $theme, $height, $redirect ) . $error;
+		}
+
+		self::load_assets();
 
 		return sprintf(
 			'<div class="sgl-wrap" style="position:relative"><div class="sgl-btn" style="height:%dpx" data-redirect="%s" data-text="%s" data-theme="%s" data-size="%s"></div>%s%s</div>',
@@ -171,6 +183,51 @@ final class Simple_Google_Login {
 			esc_attr( $size ),
 			self::placeholder( $text, $theme, $size, $height ), // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Built from fixed parts, text escaped.
 			$error // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped above.
+		);
+	}
+
+	/**
+	 * Google's multicolour "G", unchanged, for our buttons.
+	 *
+	 * @return string
+	 */
+	private static function icon() {
+		return '<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true" focusable="false"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
+	}
+
+	/**
+	 * The redirect mode's button: a plain link to our start address, in the look of Google's branding rules
+	 * (developers.google.com/identity/branding-guidelines, read 2026-12-12): light, neutral or dark theme, the "G"
+	 * with 12px before it and 10px after it, 12px after the text, 14px medium text, the label translatable.
+	 *
+	 * @param string $text     Label key.
+	 * @param string $theme    outline (light), filled_blue (neutral) or filled_black (dark).
+	 * @param int    $height   Height in pixels.
+	 * @param string $redirect Where to go after login.
+	 * @return string
+	 */
+	private static function link_button( $text, $theme, $height, $redirect ) {
+		$labels = array(
+			'continue_with' => __( 'Continue with Google', 'simple-google-login' ),
+			'signin_with'   => __( 'Sign in with Google', 'simple-google-login' ),
+			'signup_with'   => __( 'Sign up with Google', 'simple-google-login' ),
+		);
+		$looks  = array(
+			'outline'      => 'background:#fff;color:#1f1f1f;border:1px solid #747775',
+			'filled_blue'  => 'background:#f2f2f2;color:#1f1f1f;border:1px solid #f2f2f2',
+			'filled_black' => 'background:#131314;color:#e3e3e3;border:1px solid #8e918f',
+		);
+
+		// The page the button is on: an error comes back to it, in its language.
+		$back = remove_query_arg( 'sgl_error', home_url( add_query_arg( array() ) ) );
+
+		return sprintf(
+			'<div class="sgl-wrap"><a class="sgl-link" href="%1$s" rel="nofollow" style="box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:10px;width:100%%;max-width:400px;margin:0 auto;height:%2$dpx;padding:0 12px;border-radius:4px;%3$s;font:500 14px/20px \'Google Sans\',Roboto,Arial,sans-serif;text-decoration:none;white-space:nowrap"><span style="display:flex" aria-hidden="true">%4$s</span><span>%5$s</span></a></div>',
+			esc_url( SGL_Redirect::start_url( $redirect, $back ) ),
+			(int) $height,
+			$looks[ $theme ],
+			self::icon(),
+			esc_html( $labels[ $text ] )
 		);
 	}
 
@@ -201,7 +258,7 @@ final class Simple_Google_Login {
 			'filled_black' => 'background:#202124;color:#fff;border:1px solid #202124',
 		);
 		$font   = array( 'small' => 12, 'medium' => 14, 'large' => 14 )[ $size ];
-		$icon   = '<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true" focusable="false"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
+		$icon   = self::icon();
 
 		return sprintf(
 			'<div class="sgl-placeholder" aria-hidden="true" style="position:absolute;top:2px;left:50%%;transform:translateX(-50%%);box-sizing:border-box;width:100%%;max-width:400px;height:%1$dpx;display:flex;align-items:center;justify-content:center;border-radius:4px;%2$s;font:500 %3$dpx/1 Roboto,Arial,sans-serif;letter-spacing:.25px;white-space:nowrap;cursor:progress"><span style="position:absolute;left:12px;top:50%%;transform:translateY(-50%%);display:flex">%4$s</span><span>%5$s</span></div><style>@keyframes sgl-wait{from{opacity:.35}to{opacity:.7}}.sgl-placeholder{animation:sgl-wait 1.2s ease-in-out infinite alternate}@media (prefers-reduced-motion:reduce){.sgl-placeholder{animation:none;opacity:.55}}</style>',
@@ -218,7 +275,7 @@ final class Simple_Google_Login {
 	 *
 	 * @return array<string, string>
 	 */
-	private static function messages() {
+	public static function messages() {
 		return array(
 			'sgl_not_configured' => __( 'Google login is not configured.', 'simple-google-login' ),
 			'sgl_forbidden'      => __( 'Google sign-in failed.', 'simple-google-login' ),
@@ -229,6 +286,9 @@ final class Simple_Google_Login {
 			'sgl_noreg'          => __( 'Registration is disabled.', 'simple-google-login' ),
 			'sgl_create'         => __( 'Google login could not create the customer account.', 'simple-google-login' ),
 			'sgl_user'           => __( 'Google login could not load the customer account.', 'simple-google-login' ),
+			'sgl_cancelled'      => __( 'Google sign-in was cancelled.', 'simple-google-login' ),
+			'sgl_state'          => __( 'Google sign-in could not be checked. Please try again.', 'simple-google-login' ),
+			'sgl_expired'        => __( 'The Google sign-in took too long. Please try again.', 'simple-google-login' ),
 		);
 	}
 
@@ -289,7 +349,7 @@ final class Simple_Google_Login {
 	 * @param int    $exp   Its expiry (unix time).
 	 * @return bool
 	 */
-	private static function first_use( $token, $exp ) {
+	public static function first_use( $token, $exp ) {
 		$key = 'sgl_t_' . hash( 'sha256', (string) $token );
 		$ttl = max( 60, min( 2 * HOUR_IN_SECONDS, $exp - time() + 60 ) );
 
@@ -341,7 +401,7 @@ final class Simple_Google_Login {
 		return '' !== $host && strtolower( (string) wp_parse_url( home_url(), PHP_URL_HOST ) ) === $host;
 	}
 
-	private static function throttled() {
+	public static function throttled() {
 		$ip = isset( $_SERVER['REMOTE_ADDR'] )
 			? substr( sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ), 0, 100 )
 			: '';
@@ -398,7 +458,7 @@ final class Simple_Google_Login {
 	 * @param WP_User              $user   Customer.
 	 * @param array<string, mixed> $claims Verified ID token claims.
 	 */
-	private static function fill_names( $user, $claims ) {
+	public static function fill_names( $user, $claims ) {
 		if ( ! apply_filters( 'sgl_fill_names', true, $user, $claims ) || ! class_exists( 'WC_Customer' ) ) {
 			return;
 		}
@@ -478,7 +538,7 @@ final class Simple_Google_Login {
 	 * @param array<string, mixed> $claims Verified ID token claims.
 	 * @return WP_User|WP_Error
 	 */
-	private static function customer( array $claims ) {
+	public static function customer( array $claims ) {
 		$sub   = sanitize_text_field( (string) $claims['sub'] );
 		$email = sanitize_email( (string) $claims['email'] );
 
@@ -565,7 +625,22 @@ final class Simple_Google_Login {
 			exit;
 		}
 
-		self::fill_names( $user, self::$claims );
+		self::complete_login( $user, self::$claims, $redirect );
+		wp_safe_redirect( $redirect );
+		exit;
+	}
+
+	/**
+	 * Logs a verified customer in. The one path for both modes (form post and redirect return): the cookie is set and
+	 * wp_login fires in the browser's own request, so a two-factor plugin (WP 2FA) shows its code step before the login
+	 * counts. The caller sends the customer on to $redirect.
+	 *
+	 * @param WP_User              $user     The customer.
+	 * @param array<string, mixed> $claims   Verified ID token claims.
+	 * @param string               $redirect Where to go after login.
+	 */
+	public static function complete_login( $user, $claims, $redirect ) {
+		self::fill_names( $user, $claims );
 
 		// No wp_clear_auth_cookie() first: it adds a dozen expiring Set-Cookie headers, and the front proxy rejects
 		// (502) a response whose headers pass 4 KB. The new cookies overwrite the old.
@@ -576,9 +651,6 @@ final class Simple_Google_Login {
 		// the customer to redirect_to once the code is right.
 		$_REQUEST['redirect_to'] = $redirect;
 		do_action( 'wp_login', $user->user_login, $user );
-
-		wp_safe_redirect( $redirect );
-		exit;
 	}
 
 	/**
