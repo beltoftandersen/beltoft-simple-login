@@ -348,6 +348,17 @@ class RedirectTest extends WP_UnitTestCase {
 		$this->assertStringStartsWith( wc_get_page_permalink( 'myaccount' ), $loc );
 	}
 
+	public function test_an_overlong_address_is_left_out_of_the_state_cookie() {
+		$this->customer();
+		$long = home_url( '/en/my-account/?x=' . str_repeat( 'a', 1200 ) );
+		$loc  = $this->round_trip( array(), array(), array( 'redirect_to' => $long, 'back' => $long ) );
+		$this->assertSame( wc_get_page_permalink( 'myaccount' ), $loc );
+	}
+
+	public function test_the_state_cookie_can_only_be_set_by_this_host() {
+		$this->assertStringStartsWith( '__Host-', SGL_Redirect::COOKIE );
+	}
+
 	public function test_error_page_is_the_login_page_it_started_from_in_its_language() {
 		$back = home_url( '/da/min-konto/' );
 		$loc  = $this->round_trip( array( 'email_verified' => false ), array(), array( 'back' => $back ) );

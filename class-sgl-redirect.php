@@ -18,7 +18,9 @@ defined( 'ABSPATH' ) || exit;
 
 final class SGL_Redirect {
 
-	const COOKIE        = 'sgl_oauth';
+	// The __Host- prefix: only this exact host can set the cookie, over HTTPS, so a sibling subdomain cannot plant a state of its own.
+	const COOKIE        = '__Host-sgl_oauth';
+	const MAX_URL       = 1000;
 	const LIFETIME      = 600;
 	const DISCOVERY_URL = 'https://accounts.google.com/.well-known/openid-configuration';
 
@@ -88,6 +90,10 @@ final class SGL_Redirect {
 		$redirect = isset( $_GET['redirect_to'] ) && is_string( $_GET['redirect_to'] ) ? self::same_site_url( wp_unslash( $_GET['redirect_to'] ) ) : '';
 		$back     = isset( $_GET['back'] ) && is_string( $_GET['back'] ) ? self::same_site_url( wp_unslash( $_GET['back'] ) ) : '';
 		// phpcs:enable
+
+		// Both addresses travel in the state cookie: an overlong one would push it past what a browser or the front proxy accepts.
+		$redirect = strlen( $redirect ) <= self::MAX_URL ? $redirect : '';
+		$back     = strlen( $back ) <= self::MAX_URL ? $back : '';
 
 		$back = '' !== $back ? $back : self::account_url();
 
